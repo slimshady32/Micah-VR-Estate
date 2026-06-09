@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Micah VR Estate</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Pannellum 360° viewer -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pannellum@2.5.6/build/pannellum.css" />
+  <script src="https://cdn.jsdelivr.net/npm/pannellum@2.5.6/build/pannellum.js"></script>
+
+  <!-- JSZip + FileSaver -->
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/file-saver@2.0.5/dist/FileSaver.min.js"></script>
+
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+<div id="app">
+
+  <!-- ══════════════════════════════════════════
+       HEADER (always visible)
+  ══════════════════════════════════════════ -->
+  <header id="header">
+
+    <div class="header-brand">
+      <div class="logo-ring">
+        <svg width="22" height="22" fill="none" viewBox="0 0 24 24" stroke="#d4a853" stroke-width="1.7">
+          <path stroke-linecap="round" stroke-linejoin="round"
+            d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/>
+        </svg>
+      </div>
+      <div>
+        <div class="brand-title">Micah VR Estate</div>
+        <div class="brand-sub">Ayi Mensah Homes</div>
+      </div>
+    </div>
+
+    <div class="header-actions">
+      <!-- Search (dashboard only) -->
+      <div class="search-wrap" id="header-search">
+        <svg class="search-icon" width="14" height="14" fill="none" viewBox="0 0 24 24"
+             stroke="currentColor" stroke-width="2">
+          <circle cx="11" cy="11" r="8"/>
+          <path stroke-linecap="round" d="m21 21-4.35-4.35"/>
+        </svg>
+        <input id="search-input" class="search-input" type="text"
+               placeholder="Search properties…" oninput="App.onSearch(this.value)" />
+      </div>
+
+      <!-- Sort (dashboard only) -->
+      <button class="btn-ghost" id="header-sort" onclick="App.cycleSort()">
+        <svg width="13" height="13" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" d="M3 6h18M7 12h10M11 18h2"/>
+        </svg>
+        <span id="sort-label">Newest</span>
+      </button>
+
+      <!-- New Property (dashboard only) -->
+      <button class="btn-gold" id="header-new-btn" onclick="App.showNew()">
+        <svg width="13" height="13" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.8">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
+        </svg>
+        New Property
+      </button>
+    </div>
+
+  </header>
+
+
+  <!-- ══════════════════════════════════════════
+       SCREEN: DASHBOARD
+  ══════════════════════════════════════════ -->
+  <div id="screen-dashboard" class="screen active">
+    <main>
+
+      <!-- STATS BAR -->
+      <div class="stats-bar" id="stats-bar">
+        <div class="stat-cell">
+          <div class="stat-number" id="stat-total">0</div>
+          <div class="stat-label">Properties</div>
+        </div>
+        <div class="stat-cell">
+          <div class="stat-number" id="stat-tours">0</div>
+          <div class="stat-label">360° Tours</div>
+        </div>
+        <div class="stat-cell">
+          <div class="stat-number" id="stat-rooms">0</div>
+          <div class="stat-label">Total Rooms</div>
+        </div>
+        <div class="stat-cell">
+          <div class="stat-live">
+            <div class="pulse-dot"></div>
+            <div class="stat-label" style="margin-top:0">Ready</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SECTION HEADER -->
+      <div class="section-header">
+        <div class="section-title-wrap">
+          <span class="section-title">All Properties</span>
+          <span class="section-badge" id="prop-count">0</span>
+        </div>
+      </div>
+
+      <!-- PROPERTY GRID -->
+      <div id="property-grid"></div>
+
+    </main>
+  </div>
+
+
+  <!-- ══════════════════════════════════════════
+       SCREEN: NEW PROPERTY
+  ══════════════════════════════════════════ -->
+  <div id="screen-new" class="screen">
+
+    <!-- Sticky sub-header -->
+    <div class="page-bar">
+      <button class="page-back" onclick="App.goBack()">
+        <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M19 12H5m0 0l7 7m-7-7l7-7"/>
+        </svg>
+        All Properties
+      </button>
+      <span class="page-bar-title">New Property</span>
+      <button class="btn-gold" onclick="App.saveNew()">
+        <svg width="13" height="13" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>
+        </svg>
+        Save Property
+      </button>
+    </div>
+
+    <!-- Scrollable form body -->
+    <div class="page-body">
+
+      <!-- ── SECTION: PROPERTY DETAILS ── -->
+      <div class="page-section">
+        <div class="page-section-heading">Property Details</div>
+
+        <div class="form-group">
+          <label class="form-label" for="f-name">Property Name <span style="color:#d4a853">*</span></label>
+          <input id="f-name" class="form-input" type="text" placeholder="e.g. Chelsea Estate"
+                 onkeydown="if(event.key==='Enter') App.saveNew()" />
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label class="form-label" for="f-price">Price</label>
+            <input id="f-price" class="form-input" type="text" placeholder="e.g. $850,000" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="f-location">Location</label>
+            <input id="f-location" class="form-input" type="text" placeholder="City, Country" />
+          </div>
+        </div>
+
+        <div class="form-row-3">
+          <div class="form-group">
+            <label class="form-label" for="f-beds">Bedrooms</label>
+            <input id="f-beds" class="form-input" type="number" placeholder="4" min="0" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="f-baths">Bathrooms</label>
+            <input id="f-baths" class="form-input" type="number" placeholder="3" min="0" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="f-sqft">Sqft</label>
+            <input id="f-sqft" class="form-input" type="number" placeholder="2800" min="0" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="f-desc">Description</label>
+          <textarea id="f-desc" class="form-textarea"
+                    placeholder="Brief description of the property…"></textarea>
+        </div>
+
+        <div class="form-group" style="margin-bottom:0">
+          <label class="form-label">Cover Image</label>
+          <label class="form-file-zone" for="f-cover">
+            <svg width="26" height="26" fill="none" viewBox="0 0 24 24" stroke="#555" stroke-width="1.4">
+              <rect x="3" y="3" width="18" height="18" rx="2.5"/>
+              <circle cx="8.5" cy="8.5" r="1.5"/>
+              <path stroke-linecap="round" stroke-linejoin="round" d="m21 15-5-5L5 21"/>
+            </svg>
+            <span>Click to choose a cover image</span>
+            <small>JPG · PNG · WEBP · optional</small>
+          </label>
+          <input id="f-cover" type="file" accept="image/*" class="hidden"
+                 onchange="App.onCoverPick(this,'cover-preview')" />
+          <img id="cover-preview" class="img-preview" alt="" />
+        </div>
+      </div>
+
+      <!-- ── SECTION: ROOMS ── -->
+      <div class="page-section">
+        <div class="page-section-header-row">
+          <div class="page-section-heading" style="margin-bottom:0">Rooms</div>
+          <button class="btn-outline" onclick="App.addRoom()">
+            <svg width="12" height="12" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.8">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
+            </svg>
+            Add Room
+          </button>
+        </div>
+
+        <!-- Dynamic rooms injected here -->
+        <div id="rooms-container"></div>
+
+        <!-- Empty rooms state -->
+        <div id="rooms-empty" class="rooms-empty-state">
+          <svg width="36" height="36" fill="none" viewBox="0 0 24 24" stroke="#2a2a2a" stroke-width="1.3">
+            <path stroke-linecap="round" stroke-linejoin="round"
+              d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/>
+          </svg>
+          <div class="rooms-empty-title">No rooms added yet</div>
+          <div class="rooms-empty-sub">Click "Add Room" to start building your virtual tour</div>
+        </div>
+      </div>
+
+      <!-- ── BOTTOM ACTIONS ── -->
+      <div class="page-actions">
+        <button class="btn-outline" onclick="App.goBack()">Cancel</button>
+        <button class="btn-gold" onclick="App.saveNew()">
+          <svg width="13" height="13" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>
+          </svg>
+          Save Property
+        </button>
+      </div>
+
+    </div><!-- end .page-body -->
+  </div><!-- end #screen-new -->
+
+</div><!-- end #app -->
+
+
+<!-- ══════════════════════════════════════════
+     EDIT PROPERTY MODAL
+══════════════════════════════════════════ -->
+<div id="modal-edit" class="modal" role="dialog" aria-modal="true" aria-labelledby="edit-modal-title">
+  <div class="modal-header">
+    <span class="modal-title" id="edit-modal-title">Edit Property</span>
+    <button class="modal-close" onclick="App.closeModal('edit')" aria-label="Close">✕</button>
+  </div>
+  <div class="modal-body">
+    <input type="hidden" id="ef-id" />
+
+    <div class="form-group">
+      <label class="form-label" for="ef-name">Property Name <span style="color:#d4a853">*</span></label>
+      <input id="ef-name" class="form-input" type="text" />
+    </div>
+
+    <div class="form-row-2">
+      <div class="form-group">
+        <label class="form-label" for="ef-price">Price</label>
+        <input id="ef-price" class="form-input" type="text" />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="ef-location">Location</label>
+        <input id="ef-location" class="form-input" type="text" />
+      </div>
+    </div>
+
+    <div class="form-row-3">
+      <div class="form-group">
+        <label class="form-label" for="ef-beds">Bedrooms</label>
+        <input id="ef-beds" class="form-input" type="number" min="0" />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="ef-baths">Bathrooms</label>
+        <input id="ef-baths" class="form-input" type="number" min="0" />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="ef-sqft">Sqft</label>
+        <input id="ef-sqft" class="form-input" type="number" min="0" />
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label class="form-label" for="ef-desc">Description</label>
+      <textarea id="ef-desc" class="form-textarea"></textarea>
+    </div>
+
+    <div class="form-group">
+      <label class="form-label">Cover Image</label>
+      <label class="form-file-zone" for="ef-cover">
+        <svg width="22" height="22" fill="none" viewBox="0 0 24 24" stroke="#555" stroke-width="1.4">
+          <rect x="3" y="3" width="18" height="18" rx="2.5"/>
+          <circle cx="8.5" cy="8.5" r="1.5"/>
+          <path stroke-linecap="round" stroke-linejoin="round" d="m21 15-5-5L5 21"/>
+        </svg>
+        <span>Click to change cover image</span>
+      </label>
+      <input id="ef-cover" type="file" accept="image/*" class="hidden"
+             onchange="App.onCoverPick(this,'edit-cover-preview')" />
+      <img id="edit-cover-preview" class="img-preview" alt="" />
+    </div>
+
+  </div>
+  <div class="modal-footer">
+    <button class="btn-outline" onclick="App.closeModal('edit')">Cancel</button>
+    <button class="btn-gold" onclick="App.saveEdit()">Save Changes</button>
+  </div>
+</div>
+
+
+<!-- ══════════════════════════════════════════
+     DELETE CONFIRM
+══════════════════════════════════════════ -->
+<div id="confirm-dialog">
+  <div class="confirm-emoji">🗑️</div>
+  <div class="confirm-title">Delete Property?</div>
+  <div class="confirm-msg" id="confirm-msg">This cannot be undone.</div>
+  <div class="confirm-btns">
+    <button class="btn-confirm-cancel" onclick="App.cancelConfirm()">Cancel</button>
+    <button class="btn-confirm-del"    id="confirm-ok-btn">Delete</button>
+  </div>
+</div>
+
+
+<!-- OVERLAY -->
+<div id="overlay" onclick="App.onOverlayClick()"></div>
+
+<!-- TOAST -->
+<div id="toast">
+  <span id="toast-icon"></span>
+  <span id="toast-msg"></span>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
