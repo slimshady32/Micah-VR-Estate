@@ -8,9 +8,9 @@
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
 
-  <!-- Pannellum 360° viewer -->
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pannellum@2.5.6/build/pannellum.css" />
-  <script src="https://cdn.jsdelivr.net/npm/pannellum@2.5.6/build/pannellum.js"></script>
+  <!-- Pannellum 360° viewer — local, works offline -->
+  <link rel="stylesheet" href="assets/libs/pannellum.css" />
+  <script src="assets/libs/pannellum.js"></script>
 
   <!-- JSZip + FileSaver -->
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
@@ -36,7 +36,6 @@
       </div>
       <div>
         <div class="brand-title">Micah VR Estate</div>
-        <div class="brand-sub">Ayi Mensah Homes</div>
       </div>
     </div>
 
@@ -265,8 +264,10 @@
 
     <!-- 360° Tour -->
     <div class="detail-tour-section">
-      <div class="room-selector-bar" id="room-selector-bar"></div>
       <div id="pano-viewer"></div>
+      <div id="pano-fade-overlay"></div>
+      <div id="room-name-overlay"></div>
+      <div class="room-selector-bar" id="room-selector-bar"></div>
       <div id="detail-no-tour" class="detail-no-tour" style="display:none">
         <svg width="52" height="52" fill="none" viewBox="0 0 24 24" stroke="#282828" stroke-width="1.2">
           <circle cx="12" cy="12" r="10"/>
@@ -376,6 +377,61 @@
   <div class="modal-footer">
     <button class="btn-outline" onclick="App.closeModal('edit')">Cancel</button>
     <button class="btn-gold" onclick="App.saveEdit()">Save Changes</button>
+  </div>
+</div>
+
+
+<!-- ══════════════════════════════════════════
+     EXPORT MODAL
+══════════════════════════════════════════ -->
+<div id="modal-export" class="modal" role="dialog" aria-modal="true" aria-labelledby="export-modal-title">
+  <div class="modal-header">
+    <span class="modal-title" id="export-modal-title">Export Property</span>
+    <button class="modal-close" onclick="App.closeModal('export')" aria-label="Close">✕</button>
+  </div>
+  <div class="modal-body">
+
+    <div class="export-meta">
+      <div class="export-prop-label" id="export-prop-name"></div>
+      <p class="export-meta-sub">Choose how to package this property tour</p>
+    </div>
+
+    <div class="export-options">
+
+      <!-- Option 1 — Download Offline Package -->
+      <button class="export-option" id="export-opt-download" onclick="App.downloadOfflinePackage()">
+        <div class="export-opt-icon">
+          <svg width="22" height="22" fill="none" viewBox="0 0 24 24" stroke="#d4a853" stroke-width="1.7">
+            <path stroke-linecap="round" stroke-linejoin="round"
+              d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M12 4v12m0 0l-4-4m4 4l4-4"/>
+          </svg>
+        </div>
+        <div class="export-opt-body">
+          <div class="export-opt-title">Download Offline Package</div>
+          <div class="export-opt-desc">Self-contained ZIP with the full 360° tour, all room panoramas and gallery photos. Double-click to open on any device — no internet required.</div>
+        </div>
+        <svg class="export-opt-arrow" width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M9 18l6-6-6-6"/>
+        </svg>
+      </button>
+
+      <!-- Option 2 — Generate Embed Code (coming soon) -->
+      <div class="export-option export-option-soon">
+        <div class="export-opt-icon export-opt-icon-soon">
+          <svg width="22" height="22" fill="none" viewBox="0 0 24 24" stroke="#555" stroke-width="1.7">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"/>
+          </svg>
+        </div>
+        <div class="export-opt-body">
+          <div class="export-opt-title">
+            Generate Embed Code
+            <span class="export-soon-badge">Coming Soon</span>
+          </div>
+          <div class="export-opt-desc">Copy an iframe snippet to embed this tour on any website or property listing page.</div>
+        </div>
+      </div>
+
+    </div>
   </div>
 </div>
 

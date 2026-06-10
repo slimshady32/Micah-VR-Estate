@@ -13,13 +13,14 @@ const App = {
     sort:       'newest',
   },
 
-  _newCover:  null,
-  _editCover: null,
-  _rooms:     [],      // temp rooms for current new-property form
-  _toastTimer:          null,
-  _detailProp:          null,
-  _pannellumViewer:     null,
-  _activeRoomId:        null,
+  _newCover:        null,
+  _editCover:       null,
+  _rooms:           [],
+  _toastTimer:      null,
+  _detailProp:      null,
+  _pannellumViewer: null,
+  _activeRoomId:    null,
+  _isTransitioning: false,
   _detailGalleryPhotos: [],
 
   /* ── INIT ──────────────────────────────────────────────────────── */
@@ -636,6 +637,9 @@ const App = {
   },
 
   goBackFromDetail() {
+    this._isTransitioning = false;
+    const fadeEl = _el('pano-fade-overlay');
+    if (fadeEl) { fadeEl.style.opacity = '0'; fadeEl.style.pointerEvents = 'none'; }
     if (this._pannellumViewer) {
       try { this._pannellumViewer.destroy(); } catch(e) {}
       this._pannellumViewer = null;
@@ -687,58 +691,75 @@ const App = {
 
     panoEl.style.display   = '';
     noTourEl.style.display = 'none';
-    // Only show room selector when there are multiple tour rooms
-    selEl.style.display = tourRooms.length > 1 ? 'flex' : 'none';
+    selEl.style.display    = tourRooms.length > 1 ? 'flex' : 'none';
 
     selEl.innerHTML = tourRooms.map((r, i) => `
       <button class="room-pill" id="rpill-${r.id}" onclick="App._switchRoom('${r.id}')">
         ${_esc(r.name || `Room ${i + 1}`)}
       </button>`).join('');
 
-    // Build multi-scene Pannellum config with prev/next hotspot arrows
+    // Build multi-scene Pannellum config — custom hotspot type so clicks go through _switchRoom
     const scenes = {};
     tourRooms.forEach((room, idx) => {
       const hotSpots = [];
       if (idx < tourRooms.length - 1) {
-        const next = tourRooms[idx + 1];
+        const nextId = tourRooms[idx + 1].id;
         hotSpots.push({
           pitch: -8, yaw: 60,
-          type: 'scene',
-          text: next.name || `Room ${idx + 2}`,
-          sceneId: next.id,
+          type: 'custom',
+          text: tourRooms[idx + 1].name || `Room ${idx + 2}`,
           cssClass: 'hs-arrow-next',
+          clickHandlerFunc: (e, args) => { App._switchRoom(args.id); },
+          clickHandlerArgs: { id: nextId },
         });
       }
       if (idx > 0) {
-        const prev = tourRooms[idx - 1];
+        const prevId = tourRooms[idx - 1].id;
         hotSpots.push({
           pitch: -8, yaw: 300,
-          type: 'scene',
-          text: prev.name || `Room ${idx}`,
-          sceneId: prev.id,
+          type: 'custom',
+          text: tourRooms[idx - 1].name || `Room ${idx}`,
           cssClass: 'hs-arrow-prev',
+          clickHandlerFunc: (e, args) => { App._switchRoom(args.id); },
+          clickHandlerArgs: { id: prevId },
         });
       }
       scenes[room.id] = {
-        type:      'equirectangular',
-        panorama:  room.panoramas[0].dataUrl,
-        title:     room.name || `Room ${idx + 1}`,
+        type:     'equirectangular',
+        panorama: room.panoramas[0].dataUrl,
+        preview:  room.panoramas[0].dataUrl,
+        title:    room.name || `Room ${idx + 1}`,
+        pitch:    -90,
         hotSpots,
       };
     });
 
     const firstId = tourRooms[0].id;
+    this._isTransitioning = false;
+
     try {
       this._pannellumViewer = pannellum.viewer('pano-viewer', {
         default: {
-          firstScene:           firstId,
-          sceneFadeDuration:    1000,
-          autoLoad:             true,
-          showControls:         true,
-          orientationOnByDefault: false,
+          firstScene:         firstId,
+          sceneFadeDuration:  0,
+          autoLoad:           true,
+          autoRotate:         -0.07,
+          compass:            false,
+          showZoomCtrl:       false,
+          showFullscreenCtrl: false,
+          showControls:       false,
+          minHfov:            70,
+          maxHfov:            110,
+          hfov:               170,
+          friction:           0.15,
         },
         scenes,
       });
+
+      this._pannellumViewer.on('load', () => {
+        this._flyIn(this._pannellumViewer);
+      });
+
       this._pannellumViewer.on('scenechange', id => {
         this._setActiveRoom(id, this._detailProp);
       });
@@ -749,11 +770,62 @@ const App = {
     this._setActiveRoom(firstId, p);
   },
 
+  _flyIn(viewer) {
+    if (!viewer) return;
+    const s0 = 170, e0 = 70, sp = -90, ep = 0, dur = 700;
+    let t0 = null;
+    const ease = t => 1 - Math.pow(1 - t, 3);
+    const step = ts => {
+      if (!t0) t0 = ts;
+      const t = Math.min((ts - t0) / dur, 1);
+      const e = ease(t);
+      try {
+        viewer.setHfov(s0 + (e0 - s0) * e, false);
+        viewer.setPitch(sp + (ep - sp) * e, false);
+      } catch(_) {}
+      if (t < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  },
+
   _switchRoom(roomId) {
-    if (this._pannellumViewer) {
-      try { this._pannellumViewer.loadScene(roomId); } catch(e) {}
+    if (this._isTransitioning || roomId === this._activeRoomId) return;
+    if (!this._pannellumViewer) {
+      this._setActiveRoom(roomId, this._detailProp);
+      return;
     }
-    this._setActiveRoom(roomId, this._detailProp);
+
+    this._isTransitioning = true;
+    const overlay = _el('pano-fade-overlay');
+
+    // Fade to black over 1 second
+    overlay.style.transition   = 'opacity 1s ease';
+    overlay.style.opacity      = '1';
+    overlay.style.pointerEvents = 'auto';
+
+    setTimeout(() => {
+      // Invisible now — switch scene
+      try { this._pannellumViewer.loadScene(roomId); } catch(e) {}
+      this._setActiveRoom(roomId, this._detailProp);
+
+      setTimeout(() => {
+        // Reset to bird's-eye before revealing
+        try {
+          this._pannellumViewer.setHfov(170, false);
+          this._pannellumViewer.setPitch(-90, false);
+        } catch(e) {}
+
+        // Fade from black over 1 second + fly-in simultaneously
+        overlay.style.transition   = 'opacity 1s ease';
+        overlay.style.opacity      = '0';
+        this._flyIn(this._pannellumViewer);
+
+        setTimeout(() => {
+          overlay.style.pointerEvents = 'none';
+          this._isTransitioning = false;
+        }, 1000);
+      }, 60);
+    }, 1000);
   },
 
   _setActiveRoom(roomId, p) {
@@ -762,6 +834,10 @@ const App = {
       pill.classList.toggle('active', pill.id === `rpill-${roomId}`);
     });
     const room = (p.rooms || []).find(r => r.id === roomId);
+
+    const nameEl = _el('room-name-overlay');
+    if (nameEl) nameEl.textContent = room ? (room.name || '') : '';
+
     this._renderDetailGallery(room);
   },
 
@@ -795,7 +871,309 @@ const App = {
   },
 
   exportProperty() {
-    this.toast('Export ZIP — coming in the next step!', 'success');
+    if (!this._detailProp) return;
+    _el('export-prop-name').textContent = this._detailProp.name;
+    this._openModal('export');
+  },
+
+  async downloadOfflinePackage() {
+    const p = this._detailProp;
+    if (!p) return;
+
+    const btn      = _el('export-opt-download');
+    const origHTML = btn.innerHTML;
+    btn.disabled   = true;
+    btn.innerHTML  = `<div class="export-loading-row">
+      <div class="export-spinner"></div>
+      <span style="font-size:.875rem;color:var(--text-muted)">Building package…</span>
+    </div>`;
+
+    try {
+      const [jsText, cssText] = await Promise.all([
+        fetch('assets/libs/pannellum.js').then(r => { if (!r.ok) throw new Error('JS fetch failed'); return r.text(); }),
+        fetch('assets/libs/pannellum.css').then(r => { if (!r.ok) throw new Error('CSS fetch failed'); return r.text(); }),
+      ]);
+
+      const html = this._buildTourHTML(p, cssText, jsText);
+
+      const zip  = new JSZip();
+      zip.file('index.html', html);
+      const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } });
+
+      const slug = (p.name || 'Property')
+        .replace(/[^a-z0-9\s]/gi, '')
+        .trim()
+        .replace(/\s+/g, '-') || 'Property';
+      saveAs(blob, `${slug}-Tour.zip`);
+
+      this.closeModal('export');
+      this.toast(`"${p.name}" offline package downloaded!`, 'success');
+
+    } catch (err) {
+      console.error('Export error:', err);
+      this.toast('Export failed — check your internet connection and try again.', 'error');
+    } finally {
+      btn.disabled  = false;
+      btn.innerHTML = origHTML;
+    }
+  },
+
+  _buildTourHTML(p, pannellumCss, pannellumJs) {
+    const esc      = s => (s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const safeJson = obj => JSON.stringify(obj).replace(/<\/script/gi, '<\\/script');
+
+    const tourRooms = (p.rooms || []).filter(r => r.panoramas && r.panoramas.length);
+    const hasTour   = tourRooms.length > 0;
+    const firstId   = hasTour ? tourRooms[0].id : null;
+
+    const galleryByRoom = {};
+    (p.rooms || []).forEach(r => { if (r.photos && r.photos.length) galleryByRoom[r.id] = r.photos; });
+
+    const panoByRoom = {};
+    tourRooms.forEach(r => { panoByRoom[r.id] = r.panoramas[0].dataUrl; });
+
+    const tourData = {
+      firstId,
+      rooms: tourRooms.map(r => ({ id: r.id, name: r.name || '' })),
+      galleryByRoom,
+      panoByRoom,
+    };
+
+    const metaRows = [];
+    if (p.price)     metaRows.push(['Price',     p.price]);
+    if (p.location)  metaRows.push(['Location',  p.location]);
+    if (p.bedrooms)  metaRows.push(['Bedrooms',  String(p.bedrooms)]);
+    if (p.bathrooms) metaRows.push(['Bathrooms', String(p.bathrooms)]);
+    if (p.sqft)      metaRows.push(['Sqft',      Number(p.sqft).toLocaleString() + ' ft²']);
+
+    const metaHtml = metaRows.map(([k, v]) => `
+      <div class="meta-item"><div class="meta-label">${esc(k)}</div><div class="meta-value">${esc(v)}</div></div>`).join('');
+
+    const roomBarHtml = tourRooms.length > 1
+      ? `<div class="room-bar" id="room-bar">${tourRooms.map((r, i) =>
+          `<button class="room-pill${i === 0 ? ' active' : ''}" data-id="${esc(r.id)}" onclick="switchRoom('${esc(r.id)}')">${esc(r.name || `Room ${i + 1}`)}</button>`
+        ).join('')}</div>`
+      : '';
+
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>${esc(p.name)} — Virtual Tour</title>
+<style>
+${pannellumCss}
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+::-webkit-scrollbar{width:5px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:#2e2e2e;border-radius:3px}
+body{background:#111;color:#f2f2f2;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+
+/* Header */
+.tour-header{height:58px;display:flex;align-items:center;padding:0 1.5rem;background:rgba(17,17,17,.98);border-bottom:1px solid #282828;position:sticky;top:0;z-index:30;flex-shrink:0}
+.hbrand{display:flex;align-items:center;gap:12px}
+.logo-ring{width:36px;height:36px;border-radius:50%;border:1.5px solid #d4a853;background:rgba(212,168,83,.07);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.brand-title{font-size:.98rem;font-weight:700}
+
+/* Tour container — fills viewport below header */
+.tour-container{position:relative;height:calc(100vh - 58px);background:#050505;overflow:hidden}
+#pano-viewer{width:100%;height:100%}
+
+/* Cross-dissolve overlay */
+#pano-fade-overlay{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;z-index:20;will-change:opacity}
+
+/* Room name — top-left gold */
+#room-name-overlay{position:absolute;top:1rem;left:1.1rem;z-index:15;color:#d4a853;font-size:.8rem;font-weight:700;letter-spacing:.07em;text-transform:uppercase;text-shadow:0 1px 8px rgba(0,0,0,.95),0 0 24px rgba(0,0,0,.6);pointer-events:none;max-width:calc(100% - 2.2rem);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* Room bar — bottom of tour container */
+.room-bar{position:absolute;bottom:0;left:0;right:0;z-index:10;display:flex;align-items:center;gap:6px;padding:.9rem 1.5rem .75rem;overflow-x:auto;scrollbar-width:none;background:linear-gradient(to top,rgba(0,0,0,.68) 0%,transparent 100%)}
+.room-bar::-webkit-scrollbar{display:none}
+.room-pill{flex-shrink:0;padding:.28rem .8rem;border-radius:20px;border:1px solid rgba(255,255,255,.18);background:rgba(0,0,0,.45);color:#aaa;font-size:.78rem;font-weight:600;font-family:inherit;cursor:pointer;transition:all .15s;white-space:nowrap;backdrop-filter:blur(4px)}
+.room-pill:hover{border-color:#d4a853;color:#f2f2f2}
+.room-pill.active{background:#d4a853;color:#0c0c0c;border-color:#d4a853}
+
+/* No-tour */
+.no-tour{display:flex;align-items:center;justify-content:center;height:100%;font-size:.85rem;color:#333}
+
+/* Hotspot arrow overrides */
+.pnlm-hotspot-base.hs-arrow-next,.pnlm-hotspot-base.hs-arrow-prev{width:40px!important;height:40px!important;border-radius:50%!important;background:rgba(212,168,83,.18)!important;border:2px solid rgba(212,168,83,.65)!important;cursor:pointer!important;transition:background .15s,transform .15s}
+.pnlm-hotspot-base.hs-arrow-next:hover,.pnlm-hotspot-base.hs-arrow-prev:hover{background:rgba(212,168,83,.42)!important;border-color:#d4a853!important;transform:scale(1.12)}
+.pnlm-hotspot-base.hs-arrow-next::after{content:'';position:absolute;top:50%;left:50%;width:0;height:0;border:7px solid transparent;border-left:11px solid rgba(212,168,83,.9);transform:translate(-30%,-50%)}
+.pnlm-hotspot-base.hs-arrow-prev::after{content:'';position:absolute;top:50%;left:50%;width:0;height:0;border:7px solid transparent;border-right:11px solid rgba(212,168,83,.9);transform:translate(-70%,-50%)}
+div.pnlm-tooltip span{background:rgba(0,0,0,.85)!important;color:#d4a853!important;font-weight:600!important;font-size:.72rem!important;border-radius:6px!important;padding:4px 10px!important;white-space:nowrap}
+
+/* Scrollable content */
+.detail-content{max-width:960px;margin:0 auto;padding:2rem 2.5rem 5rem}
+.detail-section{background:#1a1a1a;border:1px solid #282828;border-radius:12px;padding:1.75rem;margin-bottom:1.5rem}
+.section-heading{font-size:.68rem;font-weight:700;color:#d4a853;text-transform:uppercase;letter-spacing:.14em;margin-bottom:1.25rem;display:flex;align-items:center;gap:10px}
+.section-heading::after{content:'';flex:1;height:1px;background:#282828}
+.meta-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:.8rem;margin-bottom:1.25rem}
+.meta-item{background:rgba(0,0,0,.25);border:1px solid #282828;border-radius:9px;padding:.75rem 1rem}
+.meta-label{font-size:.63rem;font-weight:700;color:#888;text-transform:uppercase;letter-spacing:.1em;margin-bottom:4px}
+.meta-value{font-size:1rem;font-weight:700;color:#f2f2f2}
+.description{font-size:.875rem;color:#888;line-height:1.75}
+.gal-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem}
+.gal-label{font-size:.74rem;color:#888;background:#202020;border:1px solid #282828;border-radius:5px;padding:2px 10px}
+.gal-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:8px}
+.gal-item{aspect-ratio:4/3;border-radius:8px;overflow:hidden;border:1px solid #282828;cursor:zoom-in;transition:transform .18s,border-color .18s}
+.gal-item:hover{transform:scale(1.025);border-color:rgba(212,168,83,.45)}
+.gal-item img{width:100%;height:100%;object-fit:cover;display:block}
+.gal-empty{display:flex;align-items:center;justify-content:center;padding:2.5rem 1rem;border:1.5px dashed #282828;border-radius:8px;font-size:.78rem;color:#333;text-align:center}
+
+/* Lightbox */
+#lightbox{position:fixed;inset:0;background:rgba(0,0,0,.94);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);z-index:500;display:none;align-items:center;justify-content:center;cursor:zoom-out}
+#lightbox.active{display:flex}
+#lightbox-img{max-width:92vw;max-height:90vh;object-fit:contain;border-radius:8px;box-shadow:0 28px 80px rgba(0,0,0,.85);user-select:none;pointer-events:none}
+
+@media(max-width:640px){
+  .tour-container{height:56vw;min-height:240px}
+  .tour-header{padding:0 1rem}
+  .room-bar{padding:.6rem 1rem .5rem}
+  .detail-content{padding:1rem 1.1rem 2.5rem}
+  .detail-section{padding:1.25rem 1.1rem}
+  .meta-grid{grid-template-columns:1fr 1fr}
+  .gal-grid{grid-template-columns:repeat(auto-fill,minmax(110px,1fr))}
+}
+</style>
+</head>
+<body>
+
+<header class="tour-header">
+  <div class="hbrand">
+    <div class="logo-ring">
+      <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="#d4a853" stroke-width="1.7">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/>
+      </svg>
+    </div>
+    <div class="brand-title">${esc(p.name)}</div>
+  </div>
+</header>
+
+<div class="tour-container">
+  ${hasTour ? `<div id="pano-viewer"></div>` : `<div class="no-tour">No 360&deg; panoramas available.</div>`}
+  <div id="pano-fade-overlay"></div>
+  <div id="room-name-overlay"></div>
+  ${roomBarHtml}
+</div>
+
+<div class="detail-content">
+  ${metaRows.length ? `
+  <div class="detail-section">
+    <div class="section-heading">Property Details</div>
+    <div class="meta-grid">${metaHtml}</div>
+    ${p.description ? `<p class="description">${esc(p.description)}</p>` : ''}
+  </div>` : ''}
+  <div class="detail-section">
+    <div class="gal-head">
+      <div class="section-heading" style="margin-bottom:0">Gallery</div>
+      <span class="gal-label" id="gal-label"></span>
+    </div>
+    <div class="gal-grid" id="gal-grid"></div>
+    <div class="gal-empty" id="gal-empty" style="display:none">No photos for this room</div>
+  </div>
+</div>
+
+<div id="lightbox" onclick="closeLb()"><img id="lightbox-img" alt="" /></div>
+
+<script>
+${pannellumJs}
+</script>
+<script>
+var TD = ${safeJson(tourData)};
+var GP = [];
+var _v;
+var _trans = false;
+
+function esc(s){return(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+
+function flyIn(v){
+  if(!v)return;
+  var s0=170,e0=70,sp=-90,ep=0,dur=700,t0=null;
+  function ease(t){return 1-Math.pow(1-t,3);}
+  function step(ts){
+    if(!t0)t0=ts;
+    var t=Math.min((ts-t0)/dur,1),e=ease(t);
+    try{v.setHfov(s0+(e0-s0)*e,false);v.setPitch(sp+(ep-sp)*e,false);}catch(_){}
+    if(t<1)requestAnimationFrame(step);
+  }
+  requestAnimationFrame(step);
+}
+
+function switchRoom(id){
+  if(_trans||id===TD.currentId)return;
+  _trans=true;
+  var ov=document.getElementById('pano-fade-overlay');
+  ov.style.transition='opacity 1s ease';ov.style.opacity='1';ov.style.pointerEvents='auto';
+  setTimeout(function(){
+    if(_v){try{_v.loadScene(id);}catch(_){}}
+    setRoom(id);
+    setTimeout(function(){
+      try{_v.setHfov(170,false);_v.setPitch(-90,false);}catch(_){}
+      ov.style.transition='opacity 1s ease';ov.style.opacity='0';
+      flyIn(_v);
+      setTimeout(function(){ov.style.pointerEvents='none';_trans=false;},1000);
+    },60);
+  },1000);
+}
+
+function setRoom(id){
+  TD.currentId=id;
+  document.querySelectorAll('.room-pill').forEach(function(btn){btn.classList.toggle('active',btn.dataset.id===id);});
+  var room=TD.rooms.find(function(r){return r.id===id;});
+  var nameEl=document.getElementById('room-name-overlay');
+  if(nameEl)nameEl.textContent=room?(room.name||''):'';
+  renderGallery(TD.galleryByRoom[id]||[],room?(room.name||''):'');
+}
+
+function renderGallery(photos,roomName){
+  var grid=document.getElementById('gal-grid'),empty=document.getElementById('gal-empty'),lbl=document.getElementById('gal-label');
+  lbl.textContent=roomName;GP=photos;
+  if(!photos||!photos.length){grid.innerHTML='';empty.style.display='flex';return;}
+  empty.style.display='none';
+  grid.innerHTML=photos.map(function(ph,i){
+    return '<div class="gal-item" onclick="openLb('+i+')"><img src="'+ph.dataUrl+'" alt="'+esc(ph.fileName||'')+'" loading="lazy"></div>';
+  }).join('');
+}
+
+function openLb(i){var ph=GP[i];if(!ph)return;document.getElementById('lightbox-img').src=ph.dataUrl;document.getElementById('lightbox').classList.add('active');}
+function closeLb(){var lb=document.getElementById('lightbox');lb.classList.remove('active');setTimeout(function(){document.getElementById('lightbox-img').src='';},300);}
+document.addEventListener('keydown',function(e){if(e.key==='Escape')closeLb();});
+
+${hasTour ? `
+(function(){
+  var scenes={};
+  TD.rooms.forEach(function(room,idx){
+    var hs=[];
+    if(idx<TD.rooms.length-1){
+      (function(nid,nm){
+        hs.push({pitch:-8,yaw:60,type:'custom',text:nm,cssClass:'hs-arrow-next',
+          clickHandlerFunc:function(e,a){switchRoom(a.id);},clickHandlerArgs:{id:nid}});
+      })(TD.rooms[idx+1].id,TD.rooms[idx+1].name||'Room '+(idx+2));
+    }
+    if(idx>0){
+      (function(pid,nm){
+        hs.push({pitch:-8,yaw:300,type:'custom',text:nm,cssClass:'hs-arrow-prev',
+          clickHandlerFunc:function(e,a){switchRoom(a.id);},clickHandlerArgs:{id:pid}});
+      })(TD.rooms[idx-1].id,TD.rooms[idx-1].name||'Room '+idx);
+    }
+    scenes[room.id]={type:'equirectangular',panorama:TD.panoByRoom[room.id],preview:TD.panoByRoom[room.id],
+      title:room.name||'',pitch:-90,hotSpots:hs};
+  });
+  _v=pannellum.viewer('pano-viewer',{
+    default:{firstScene:TD.firstId,sceneFadeDuration:0,autoLoad:true,autoRotate:-0.07,
+      compass:false,showZoomCtrl:false,showFullscreenCtrl:false,showControls:false,
+      minHfov:70,maxHfov:110,hfov:170,friction:0.15},
+    scenes:scenes
+  });
+  _v.on('load',function(){flyIn(_v);});
+  _v.on('scenechange',function(id){setRoom(id);});
+  setRoom(TD.firstId);
+})();
+` : ''}
+</script>
+</body>
+</html>`;
   },
 
   /* ── LIGHTBOX ──────────────────────────────────────────────────── */
