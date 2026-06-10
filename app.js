@@ -16,14 +16,18 @@ const App = {
   _newCover:  null,
   _editCover: null,
   _rooms:     [],      // temp rooms for current new-property form
-  _toastTimer: null,
+  _toastTimer:          null,
+  _detailProp:          null,
+  _pannellumViewer:     null,
+  _activeRoomId:        null,
+  _detailGalleryPhotos: [],
 
   /* ── INIT ──────────────────────────────────────────────────────── */
   init() {
     this._load();
     this._render();
     document.addEventListener('keydown', e => {
-      if (e.key === 'Escape') this._closeAll();
+      if (e.key === 'Escape') { this._closeAll(); this.closeLightbox(); }
     });
   },
 
@@ -110,6 +114,7 @@ const App = {
 
     return `
     <div class="property-card" style="animation-delay:${i*0.045}s">
+      <div class="card-clickable" onclick="App.openDetail('${p.id}')">
       <div class="card-thumb">
         ${thumb}
         ${hasTour ? '<span class="card-badge badge-tour">360° Tour</span>' : ''}
@@ -144,6 +149,7 @@ const App = {
           </svg>
           Added ${_fmtDate(p.createdAt)}
         </div>
+      </div>
       </div>
       <div class="card-footer">
         <button class="btn-ghost" onclick="App.openEdit('${p.id}')">
@@ -602,6 +608,211 @@ const App = {
     el.className = 'show';
     clearTimeout(this._toastTimer);
     this._toastTimer = setTimeout(() => { el.className = ''; }, 3200);
+  },
+
+  /* ── PROPERTY DETAIL ───────────────────────────────────────────── */
+  openDetail(id) {
+    const p = this.state.properties.find(x => x.id === id);
+    if (!p) return;
+    this._detailProp = p;
+
+    _el('screen-dashboard').classList.remove('active');
+    _el('screen-detail').classList.add('active');
+    _el('header-search').style.display  = 'none';
+    _el('header-sort').style.display    = 'none';
+    _el('header-new-btn').style.display = 'none';
+
+    _el('detail-page-title').textContent = p.name;
+
+    if (this._pannellumViewer) {
+      try { this._pannellumViewer.destroy(); } catch(e) {}
+      this._pannellumViewer = null;
+    }
+
+    this._renderDetailMeta(p);
+    // Delay init so screen is visible before Pannellum measures the container
+    setTimeout(() => this._initTour(p), 80);
+    window.scrollTo(0, 0);
+  },
+
+  goBackFromDetail() {
+    if (this._pannellumViewer) {
+      try { this._pannellumViewer.destroy(); } catch(e) {}
+      this._pannellumViewer = null;
+    }
+    _el('screen-detail').classList.remove('active');
+    _el('screen-dashboard').classList.add('active');
+    _el('header-search').style.display  = '';
+    _el('header-sort').style.display    = '';
+    _el('header-new-btn').style.display = '';
+    window.scrollTo(0, 0);
+  },
+
+  _renderDetailMeta(p) {
+    const items = [];
+    if (p.price)     items.push(['Price',     _esc(p.price)]);
+    if (p.location)  items.push(['Location',  _esc(p.location)]);
+    if (p.bedrooms)  items.push(['Bedrooms',  p.bedrooms]);
+    if (p.bathrooms) items.push(['Bathrooms', p.bathrooms]);
+    if (p.sqft)      items.push(['Sqft',      Number(p.sqft).toLocaleString() + ' ft²']);
+
+    _el('detail-meta-grid').innerHTML = items.map(([label, val]) => `
+      <div class="detail-meta-item">
+        <div class="detail-meta-label">${label}</div>
+        <div class="detail-meta-value">${val}</div>
+      </div>`).join('');
+
+    const desc = _el('detail-description');
+    if (p.description) {
+      desc.textContent  = p.description;
+      desc.style.display = '';
+    } else {
+      desc.style.display = 'none';
+    }
+  },
+
+  _initTour(p) {
+    const tourRooms = (p.rooms || []).filter(r => r.panoramas && r.panoramas.length);
+    const selEl     = _el('room-selector-bar');
+    const noTourEl  = _el('detail-no-tour');
+    const panoEl    = _el('pano-viewer');
+
+    if (!tourRooms.length) {
+      panoEl.style.display   = 'none';
+      selEl.style.display    = 'none';
+      noTourEl.style.display = 'flex';
+      this._clearDetailGallery();
+      return;
+    }
+
+    panoEl.style.display   = '';
+    noTourEl.style.display = 'none';
+    // Only show room selector when there are multiple tour rooms
+    selEl.style.display = tourRooms.length > 1 ? 'flex' : 'none';
+
+    selEl.innerHTML = tourRooms.map((r, i) => `
+      <button class="room-pill" id="rpill-${r.id}" onclick="App._switchRoom('${r.id}')">
+        ${_esc(r.name || `Room ${i + 1}`)}
+      </button>`).join('');
+
+    // Build multi-scene Pannellum config with prev/next hotspot arrows
+    const scenes = {};
+    tourRooms.forEach((room, idx) => {
+      const hotSpots = [];
+      if (idx < tourRooms.length - 1) {
+        const next = tourRooms[idx + 1];
+        hotSpots.push({
+          pitch: -8, yaw: 60,
+          type: 'scene',
+          text: next.name || `Room ${idx + 2}`,
+          sceneId: next.id,
+          cssClass: 'hs-arrow-next',
+        });
+      }
+      if (idx > 0) {
+        const prev = tourRooms[idx - 1];
+        hotSpots.push({
+          pitch: -8, yaw: 300,
+          type: 'scene',
+          text: prev.name || `Room ${idx}`,
+          sceneId: prev.id,
+          cssClass: 'hs-arrow-prev',
+        });
+      }
+      scenes[room.id] = {
+        type:      'equirectangular',
+        panorama:  room.panoramas[0].dataUrl,
+        title:     room.name || `Room ${idx + 1}`,
+        hotSpots,
+      };
+    });
+
+    const firstId = tourRooms[0].id;
+    try {
+      this._pannellumViewer = pannellum.viewer('pano-viewer', {
+        default: {
+          firstScene:           firstId,
+          sceneFadeDuration:    1000,
+          autoLoad:             true,
+          showControls:         true,
+          orientationOnByDefault: false,
+        },
+        scenes,
+      });
+      this._pannellumViewer.on('scenechange', id => {
+        this._setActiveRoom(id, this._detailProp);
+      });
+    } catch(e) {
+      console.warn('Pannellum init error:', e);
+    }
+
+    this._setActiveRoom(firstId, p);
+  },
+
+  _switchRoom(roomId) {
+    if (this._pannellumViewer) {
+      try { this._pannellumViewer.loadScene(roomId); } catch(e) {}
+    }
+    this._setActiveRoom(roomId, this._detailProp);
+  },
+
+  _setActiveRoom(roomId, p) {
+    this._activeRoomId = roomId;
+    document.querySelectorAll('.room-pill').forEach(pill => {
+      pill.classList.toggle('active', pill.id === `rpill-${roomId}`);
+    });
+    const room = (p.rooms || []).find(r => r.id === roomId);
+    this._renderDetailGallery(room);
+  },
+
+  _renderDetailGallery(room) {
+    const grid   = _el('detail-gallery-grid');
+    const empty  = _el('detail-gallery-empty');
+    const label  = _el('detail-gallery-room-label');
+
+    label.textContent = room ? (room.name || '') : '';
+
+    if (!room || !room.photos || !room.photos.length) {
+      grid.innerHTML       = '';
+      empty.style.display  = '';
+      this._detailGalleryPhotos = [];
+      return;
+    }
+
+    empty.style.display = 'none';
+    this._detailGalleryPhotos = room.photos;
+    grid.innerHTML = room.photos.map((ph, i) => `
+      <div class="detail-gallery-item" onclick="App.openLightbox(${i})">
+        <img src="${ph.dataUrl}" alt="${_esc(ph.fileName || '')}" loading="lazy" />
+      </div>`).join('');
+  },
+
+  _clearDetailGallery() {
+    _el('detail-gallery-grid').innerHTML = '';
+    _el('detail-gallery-empty').style.display = '';
+    _el('detail-gallery-room-label').textContent = '';
+    this._detailGalleryPhotos = [];
+  },
+
+  exportProperty() {
+    this.toast('Export ZIP — coming in the next step!', 'success');
+  },
+
+  /* ── LIGHTBOX ──────────────────────────────────────────────────── */
+  openLightbox(idx) {
+    const ph = this._detailGalleryPhotos[idx];
+    if (!ph) return;
+    const img = _el('lightbox-img');
+    img.src = ph.dataUrl;
+    img.alt = ph.fileName || '';
+    _el('lightbox').classList.add('active');
+  },
+
+  closeLightbox() {
+    const lb = _el('lightbox');
+    if (!lb.classList.contains('active')) return;
+    lb.classList.remove('active');
+    setTimeout(() => { _el('lightbox-img').src = ''; }, 300);
   },
 };
 
